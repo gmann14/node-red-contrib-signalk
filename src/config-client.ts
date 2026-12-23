@@ -361,7 +361,20 @@ export default function (RED: NodeAPI) {
         return this.send(node, delta)
       }
 
+      // Nodes subscribe again on every 'available', so on every reconnect. The
+      // client keeps its delta listeners and re-sends its subscriptions when the
+      // socket reopens, so repeating either one duplicates every delta.
+      const subscribed = new WeakMap<(delta: Delta) => void, Set<string>>()
+
       this.subscribe = (context, path, period, onStop, cb) => {
+        const key = JSON.stringify([context, path])
+        const keys = subscribed.get(cb) ?? new Set<string>()
+        if (keys.has(key)) {
+          return
+        }
+        keys.add(key)
+        subscribed.set(cb, keys)
+
         const subscribeItem: any = { path }
         if (period !== undefined) {
           subscribeItem.period = period
@@ -380,6 +393,7 @@ export default function (RED: NodeAPI) {
         this.client.on('delta', onDelta)
         onStop.push(() => {
           this.client.removeListener('delta', onDelta)
+          keys.delete(key)
         })
 
         this.client.subscribe(subscription)
